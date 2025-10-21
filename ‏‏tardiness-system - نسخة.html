@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>نظام حصر تأخر الطلاب - نسخة كاملة</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; }
+        @media print { .no-print { display: none !important; } }
+        .btn { transition: all 0.3s; }
+        .btn:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,0.15); }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-blue-50 to-purple-50">
+    <div id="root"></div>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script type="text/babel">
+const { useState, useEffect } = React;
+
+function App() {
+    const [students, setStudents] = useState([]);
+    const [records, setRecords] = useState([]);
+    const [search, setSearch] = useState('');
+    const [selected, setSelected] = useState(null);
+    const [hour, setHour] = useState('6');
+    const [minute, setMinute] = useState('15');
+    const [reason, setReason] = useState('');
+    const [shows, setShows] = useState({settings:false,reports:false,add:false,dashboard:false,guide:false,del:false,edit:false,transfer:false});
+    const [editing, setEditing] = useState(null);
+    const [officialTime, setOfficialTime] = useState('06:15');
+    const [pinkLimit, setPinkLimit] = useState(14);
+    const [redLimit, setRedLimit] = useState(24);
+    const [email, setEmail] = useState('');
+    const [customReasons, setCustomReasons] = useState([]);
+    const [filtered, setFiltered] = useState([]);
+    const [showDrop, setShowDrop] = useState(false);
+    const [searchFilters, setSearchFilters] = useState({grade:'all',color:'all',name:''});
+    const [lastBackup, setLastBackup] = useState(null);
+
+    const reasons = ['الاستيقاظ المتأخر','ايصال أخوتي','عارض صحي للطالب/الطالبة','عارض صحي لاحد أفراد الأسرة','دواعي السفر','ظروف عائلية','ارتباط أخي بعمل','ارتباط أمي بعمل','ارتباط والدي بعمل','تأخر السائق','حل الواجب قبل الحضور للمدرسة','حالة الطقس','مواصلات الطريق','عدم الرغبة في الحضور للمدرسة','عطل في السيارة',...customReasons];
+
+    useEffect(() => {
+        try {
+            const s = localStorage.getItem('students');
+            const r = localStorage.getItem('records');
+            const c = localStorage.getItem('customReasons');
+            if(s) setStudents(JSON.parse(s)); else setStudents([{id:1,name:'فاطمة أحمد محمد',grade:'الأول',parentPhone:'0501234567'}]);
+            if(r) setRecords(JSON.parse(r));
+            if(c) setCustomReasons(JSON.parse(c));
+            const interval = setInterval(() => setLastBackup(new Date()), 30*60*1000);
+            const lastExp = localStorage.getItem('lastExport');
+            const today = new Date().toDateString();
+            if(lastExp !== today) setTimeout(() => { if(confirm('🔔 تذكير: تصدير نسخة احتياطية؟')) exportData(); }, 5000);
+            return () => clearInterval(interval);
+        } catch(e){}
+    }, []);
+
+    useEffect(() => { try { localStorage.setItem('students', JSON.stringify(students)); } catch(e){} }, [students]);
+    useEffect(() => { try { localStorage.setItem('records', JSON.stringify(records)); } catch(e){} }, [records]);
+    useEffect(() => { try { localStorage.setItem('customReasons', JSON.stringify(customReasons)); } catch(e){} }, [customReasons]);
+
+    const handleSearch = (q) => {
+        setSearch(q);
+        if(q.trim()) {
+            const f = students.filter(s => s.name.includes(q) || s.name.split(' ').some(p => p.startsWith(q)));
+            setFiltered(f);
+            setShowDrop(true);
+        } else {
+            setFiltered([]);
+            setShowDrop(false);
+        }
+    };
+
+    const calcDelay = () => {
+        const [oh,om] = officialTime.split(':').map(Number);
+        return Math.max(0, (parseInt(hour)*60 + parseInt(minute)) - (oh*60 + om));
+    };
+
+    const getColor = (m) => m >= redLimit ? 'bg-red-500' : m >= pinkLimit ? 'bg-pink-400' : 'bg-green-500';
+
+    const toHijri = (d) => {
+        try {
+            const dt = new Date(d);
+            const y = Math.floor(dt.getFullYear()-621.5643);
+            const m = Math.floor(((dt.getMonth()+1+(dt.getDate()/30))*1.030684)%12)||12;
+            const dd = Math.floor((dt.getDate()*1.030684)%30)||1;
+            return `${dd}/${m}/${y+622}`;
+        } catch { return 'تاريخ'; }
+    };
+
+    const register = () => {
+        if(!selected||!reason) { alert('اختر الطالب والسبب'); return; }
+        const delay = calcDelay();
+        setRecords([{id:Date.now(),studentName:selected.name,grade:selected.grade,arrivalTime:`${hour}:${minute.padStart(2,'0')}`,tardinessMinutes:delay,reason,parentPhone:selected.parentPhone,date:new Date().toISOString(),color:getColor(delay)},...records]);
+        setSelected(null);
+        setSearch('');
+        setHour('6');
+        setMinute('15');
+        setReason('');
+        alert('✓ تم التسجيل');
+    };
+
+    const exportData = () => {
+        try {
+            const data = {students,records,customReasons,settings:{officialTime,pinkLimit,redLimit,email},exportDate:new Date().toISOString()};
+            const blob = new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `بيانات_${new Date().toLocaleDateString('ar-SA').replace(/\//g,'-')}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+            localStorage.setItem('lastExport',new Date().toDateString());
+            alert('✓ تم التصدير');
+        } catch { alert('خطأ'); }
+    };
+
+    const importData = (e) => {
+        const f = e.target.files[0];
+        if(!f) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+            try {
+                const d = JSON.parse(ev.target.result);
+                if(d.students) setStudents(d.students);
+                if(d.records) setRecords(d.records);
+                if(d.customReasons) setCustomReasons(d.customReasons);
+                if(d.settings) {
+                    setOfficialTime(d.settings.officialTime||'06:15');
+                    setPinkLimit(d.settings.pinkLimit||14);
+                    setRedLimit(d.settings.redLimit||24);
+                    setEmail(d.settings.email||'');
+                }
+                alert(`✓ استيراد: ${d.students?.length||0} طالب، ${d.records?.length||0} سجل`);
+                e.target.value = '';
+            } catch { alert('خطأ في الملف'); }
+        };
+        reader.readAsText(f);
+    };
+
+    const uploadExcel = (e) => {
+        const f = e.target.files[0];
+        if(!f) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+            try {
+                const data = new Uint8Array(ev.target.result);
+                const wb = XLSX.read(data,{type:'array'});
+                const ws = wb.Sheets[wb.SheetNames[0]];
+                const json = XLSX.utils.sheet_to_json(ws);
+                let added=0,dup=0;
+                const newStds = [...students];
+                json.forEach(row => {
+                    const name = row['الاسم']||row['اسم الطالب']||row['الطالب']||'';
+                    const grade = row['الصف']||'';
+                    if(name&&grade) {
+                        if(!newStds.some(s => s.name.trim()===name.trim())) {
+                            newStds.push({id:Date.now()+added,name:name.trim(),grade:grade.trim(),parentPhone:row['جوال ولي الأمر']||row['الجوال']||'غير محدد'});
+                            added++;
+                        } else dup++;
+                    }
+                });
+                setStudents(newStds);
+                alert(`✓ ${added} طالب${dup>0?`\nتجاهل ${dup} مكرر`:''}`);
+                e.target.value = '';
+            } catch { alert('خطأ'); }
+        };
+        reader.readAsArrayBuffer(f);
+    };
+
+    const getFilteredRecords = () => {
+        let filt = [...records];
+        if(searchFilters.grade!=='all') filt = filt.filter(r => r.grade===searchFilters.grade);
+        if(searchFilters.color!=='all') {
+            filt = filt.filter(r => {
+                if(searchFilters.color==='green') return r.tardinessMinutes<pinkLimit;
+                if(searchFilters.color==='pink') return r.tardinessMinutes>=pinkLimit&&r.tardinessMinutes<redLimit;
+                if(searchFilters.color==='red') return r.tardinessMinutes>=redLimit;
+                return true;
+            });
+        }
+        if(searchFilters.name) filt = filt.filter(r => r.studentName.includes(searchFilters.name)||r.parentPhone.includes(searchFilters.name));
+        return filt;
+    };
+
+    const getDashboardStats = () => {
+        const today = new Date().toDateString();
+        const todayRecs = records.filter(r => { try { return new Date(r.date).toDateString()===today; } catch { return false; } });
+        const reasonCounts = {};
+        records.forEach(r => { reasonCounts[r.reason] = (reasonCounts[r.reason]||0)+1; });
+        const topReasons = Object.entries(reasonCounts).sort((a,b) => b[1]-a[1]).slice(0,5);
+        const studentCounts = {};
+        records.forEach(r => {
+            if(!studentCounts[r.studentName]) studentCounts[r.studentName] = {name:r.studentName,grade:r.grade,count:0,phone:r.parentPhone};
+            studentCounts[r.studentName].count++;
+        });
+        const repeated = Object.values(studentCounts).filter(s => s.count>=3).sort((a,b) => b.count-a.count);
+        const lateNames = new Set(records.map(r => r.studentName));
+        const committed = students.filter(s => !lateNames.has(s.name)).slice(0,10);
+        return {todayCount:todayRecs.length,totalRecords:records.length,totalStudents:students.length,topReasons,repeated,committed};
+    };
+
+    const DashboardPanel = () => {
+        const stats = getDashboardStats();
+        return (
+            <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4 overflow-y-auto">
+                <div className="bg-white rounded-lg p-6 max-w-6xl w-full max-h-[90vh] overflow-y-auto my-4">
+                    <h2 className="text-3xl font-bold mb-6 text-right text-blue-900">📊 لوحة التحكم</h2>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+                        <div className="bg-gradient-to-br from-blue-500 to-blue-600 text-white p-6 rounded-lg shadow-lg">
+                            <div className="text-5xl font-bold mb-2">{stats.todayCount}</div>
+                            <div className="text-lg">🔵 متأخر اليوم</div>
+                        </div>
+                        <div className="bg-gradient-to-br from-purple-500 to-purple-600 text-white p-6 rounded-lg shadow-lg">
+                            <div className="text-5xl font-bold mb-2">{stats.totalRecords}</div>
+                            <div className="text-lg">🟣 إجمالي التأخيرات</div>
+                        </div>
+                        <div className="bg-gradient-to-br from-green-500 to-green-600 text-white p-6 rounded-lg shadow-lg">
+                            <div className="text-5xl font-bold mb-2">{stats.totalStudents}</div>
+                            <div className="text-lg">🟢 عدد الطلاب</div>
+                        </div>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+                        <div className="border rounded-lg p-4 bg-yellow-50">
+                            <h4 className="font-bold text-lg mb-3 text-right">📈 أكثر 5 أسباب تأخير</h4>
+                            {stats.topReasons.length>0 ? (
+                                <div className="space-y-2">
+                                    {stats.topReasons.map(([r,c],i) => (
+                                        <div key={i} className="flex items-center gap-2">
+                                            <div className="flex-1 bg-yellow-200 rounded h-8 relative">
+                                                <div className="bg-yellow-500 rounded h-8 flex items-center px-3" style={{width:`${(c/stats.topReasons[0][1])*100}%`}}>
+                                                    <span className="text-sm font-bold text-white">{c}</span>
+                                                </div>
+                                            </div>
+                                            <span className="text-sm w-40 text-right">{r}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : <p className="text-gray-500 text-center">لا توجد بيانات</p>}
+                        </div>
+                        <div className="border rounded-lg p-4 bg-red-50">
+                            <h4 className="font-bold text-lg mb-3 text-right text-red-700">⚠️ طلاب متكررين (3+ مرات)</h4>
+                            {stats.repeated.length>0 ? (
+                                <div className="space-y-2 max-h-64 overflow-y-auto">
+                                    {stats.repeated.map((s,i) => (
+                                        <div key={i} className="bg-white border-l-4 border-red-500 p-3 rounded">
+                                            <div className="flex justify-between items-center">
+                                                <span className="bg-red-500 text-white px-2 py-1 rounded text-xs font-bold">{s.count} مرة</span>
+                                                <div className="text-right">
+                                                    <div className="font-bold">{s.name}</div>
+                                                    <div className="text-sm text-gray-600">{s.grade} - {s.phone}</div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : <p className="text-green-600 text-center">✓ لا يوجد</p>}
+                        </div>
+                    </div>
+                    <div className="border rounded-lg p-4 bg-green-50 mb-4">
+                        <h4 className="font-bold text-lg mb-3 text-right text-green-700">🏆 الطلاب الملتزمين</h4>
+                        {stats.committed.length>0 ? (
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                                {stats.committed.map((s,i) => (
+                                    <div key={i} className="bg-white p-2 rounded border border-green-200">
+                                        <div className="font-bold text-sm">{s.name}</div>
+                                        <div className="text-xs text-gray-600">{s.grade}</div>
+                                    </div>
+                                ))}
+                            </div>
+                        ) : <p className="text-gray-500 text-center">الكل لديه تأخير</p>}
+                    </div>
+                    <button onClick={() => setShows({...shows,dashboard:false})} className="w-full bg-gray-300 p-3 rounded hover:bg-gray-400">إغلاق</button>
+                </div>
+            </div>
+        );
+    };
+
+    const ReportsPanel = () => {
+        const [reportType, setReportType] = useState('daily');
+        const [selectedGrade, setSelectedGrade] = useState('all');
+        const [startDate, setStartDate] = useState('');
+        const [endDate, setEndDate] = useState('');
+        const [minCount, setMinCount] = useState('');
+        const [searchRep, setSearchRep] = useState('');
+        const [showCommitted, setShowCommitted] = useState(false);
+
+        const generateReport = () => {
+            let filt = [...records];
+            if(selectedGrade!=='all') filt = filt.filter(r => r.grade.includes(selectedGrade));
+            if(reportType==='custom') {
+                if(startDate) filt = filt.filter(r => new Date(r.date)>=new Date(startDate));
+                if(endDate) filt = filt.filter(r => new Date(r.date)<=new Date(endDate));
+            }
+            if(searchRep) filt = filt.filter(r => r.studentName.includes(searchRep)||r.parentPhone.includes(searchRep));
+            if(minCount) {
+                const counts = {};
+                filt.forEach(r => { counts[r.studentName] = (counts[r.studentName]||0)+1; });
+                filt = filt.filter(r => counts[r.studentName]>=parseInt(minCount));
+            }
+            return filt;
+        };
+
+        const getUniqueStudents = () => {
+            const repData = generateReport();
+            const counts = {};
+            repData.forEach(r => {
+                if(!counts[r.studentName]) counts[r.studentName] = {name:r.studentName,grade:r.grade,phone:r.parentPhone,count:0,totalMin:0};
+                counts[r.studentName].count++;
+                counts[r.studentName].totalMin += r.tardinessMinutes;
+            });
+            return Object.values(counts).sort((a,b) => b.count-a.count);
+        };
+
+        const getCommittedStudents = () => {
+            const lateNames = new Set(records.map(r => r.studentName));
+            return students.filter(s => !lateNames.has(s.name));
+        };
+
+        const sendEmailReport = () => {
+            if(!email) { alert('حفظ الإيميل في الإعدادات أولاً'); return; }
+            const repData = minCount ? getUniqueStudents() : generateReport();
+            const subject = `تقرير التأخير - ${reportType}`;
+            let body = `عدد السجلات: ${repData.length}\n\n`;
+            if(minCount) {
+                body += repData.map(s => `${s.name} - ${s.grade}: ${s.count} مرات`).join('\n');
+            } else {
+                body += repData.map(r => `${r.studentName} - ${r.grade}: ${r.tardinessMinutes}د - ${r.reason}`).join('\n');
+            }
+            window.location.href = `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+        };
+
+        const repData = minCount ? [] : generateReport();
+        const uniqueStds = minCount ? getUniqueStudents() : [];
+        const committedStds = showCommitted ? getCommittedStudents() : [];
+
+        return (
+            <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4 overflow-y-auto">
+                <div className="bg-white rounded-lg p-6 max-w-5xl w-full max-h-[90vh] overflow-y-auto my-4">
+                    <h3 className="text-2xl font-bold mb-4 text-right">📊 التقارير</h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4 no-print">
+                        <select className="p-3 border rounded text-right" value={reportType} onChange={(e) => setReportType(e.target.value)}>
+                            <option value="daily">يومي</option>
+                            <option value="weekly">أسبوعي</option>
+                            <option value="monthly">شهري</option>
+                            <option value="custom">محدد بفترة</option>
+                        </select>
+                        <select className="p-3 border rounded text-right" value={selectedGrade} onChange={(e) => setSelectedGrade(e.target.value)}>
+                            <option value="all">جميع الصفوف</option>
+                            <option value="الأول">الأول</option>
+                            <option value="الثاني">الثاني</option>
+                            <option value="الثالث">الثالث</option>
+                            <option value="الرابع">الرابع</option>
+                            <option value="الخامس">الخامس</option>
+                            <option value="السادس">السادس</option>
+                        </select>
+                        {reportType==='custom' && (
+                            <>
+                                <div>
+                                    <label className="block text-right mb-1 text-sm">من تاريخ</label>
+                                    <input type="date" className="w-full p-3 border rounded" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+                                    {startDate && <p className="text-xs text-gray-600 text-right mt-1">هجري: {toHijri(startDate)}</p>}
+                                </div>
+                                <div>
+                                    <label className="block text-right mb-1 text-sm">إلى تاريخ</label>
+                                    <input type="date" className="w-full p-3 border rounded" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+                                    {endDate && <p className="text-xs text-gray-600 text-right mt-1">هجري: {toHijri(endDate)}</p>}
+                                </div>
+                            </>
+                        )}
+                        <input type="text" placeholder="🔍 بحث في التقرير..." className="p-3 border rounded text-right" value={searchRep} onChange={(e) => setSearchRep(e.target.value)} />
+                        <input type="number" placeholder="الحد الأدنى للتكرار (3+)" className="p-3 border rounded text-right" value={minCount} onChange={(e) => setMinCount(e.target.value)} min="1" />
+                        <label className="flex items-center gap-2 p-3 border rounded cursor-pointer hover:bg-gray-50">
+                            <input type="checkbox" checked={showCommitted} onChange={(e) => setShowCommitted(e.target.checked)} className="w-5 h-5" />
+                            <span className="text-right">عرض الطلاب الملتزمين</span>
+                        </label>
+                    </div>
+                    <p className="text-right mb-4 font-bold no-print">السجلات: {minCount ? uniqueStds.length : repData.length}</p>
+                    
+                    {showCommitted && (
+                        <div className="mb-4 p-4 bg-green-50 border border-green-200 rounded">
+                            <h4 className="font-bold text-lg mb-3 text-right text-green-700">🏆 الطلاب الملتزمين ({committedStds.length})</h4>
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                                {committedStds.map((s,i) => (
+                                    <div key={i} className="bg-white p-2 rounded border border-green-200">
+                                        <div className="font-bold text-sm">{s.name}</div>
+                                        <div className="text-xs text-gray-600">{s.grade} - {s.parentPhone}</div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                    
+                    <div className="overflow-x-auto mb-4">
+                        {minCount ? (
+                            <table className="w-full text-right">
+                                <thead className="bg-gray-100">
+                                    <tr>
+                                        <th className="p-2 border">الجوال</th>
+                                        <th className="p-2 border">إجمالي دقائق</th>
+                                        <th className="p-2 border">عدد المرات</th>
+                                        <th className="p-2 border">الصف</th>
+                                        <th className="p-2 border">الاسم</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {uniqueStds.map((s,i) => (
+                                        <tr key={i} className="border-b">
+                                            <td className="p-2">{s.phone}</td>
+                                            <td className="p-2 font-bold text-red-600">{s.totalMin}د</td>
+                                            <td className="p-2 font-bold text-blue-600">{s.count}</td>
+                                            <td className="p-2">{s.grade}</td>
+                                            <td className="p-2 font-bold">{s.name}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        ) : (
+                            <table className="w-full text-right">
+                                <thead className="bg-gray-100">
+                                    <tr>
+                                        <th className="p-2 border">التاريخ</th>
+                                        <th className="p-2 border">الاسم</th>
+                                        <th className="p-2 border">الصف</th>
+                                        <th className="p-2 border">الحضور</th>
+                                        <th className="p-2 border">التأخير</th>
+                                        <th className="p-2 border">السبب</th>
+                                        <th className="p-2 border">الجوال</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {repData.map(rec => (
+                                        <tr key={rec.id} className="border-b">
+                                            <td className="p-2 text-xs">{toHijri(rec.date)}</td>
+                                            <td className="p-2 font-bold">{rec.studentName}</td>
+                                            <td className="p-2">{rec.grade}</td>
+                                            <td className="p-2">{rec.arrivalTime}</td>
+                                            <td className="p-2 font-bold text-red-600">{rec.tardinessMinutes}د</td>
+                                            <td className="p-2 text-sm">{rec.reason}</td>
+                                            <td className="p-2 text-sm">{rec.parentPhone}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        )}
+                    </div>
+                    <div className="flex gap-2 no-print">
+                        <button onClick={() => window.print()} className="flex-1 bg-blue-600 text-white p-3 rounded hover:bg-blue-700">🖨️ طباعة</button>
+                        <button onClick={sendEmailReport} className="flex-1 bg-green-600 text-white p-3 rounded hover:bg-green-700">📧 إرسال</button>
+                        <button onClick={() => setShows({...shows,reports:false})} className="flex-1 bg-gray-300 p-3 rounded hover:bg-gray-400">إغلاق</button>
+                    </div>
+                </div>
+            </div>
+        );
+    };
+
+    const TransferPanel = () => {
+        const [selectedIds, setSelectedIds] = useState([]);
+        const [targetGrade, setTargetGrade] = useState('');
+        return (
+            <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4 overflow-y-auto">
+                <div className="bg-white rounded-lg p-6 max-w-2xl w-full max-h-[85vh] overflow-y-auto my-4">
+                    <h3 className="text-xl font-bold mb-4 text-right">🔄 ترحيل الطلاب</h3>
+                    <input type="text" placeholder="الصف المستهدف (مثال: الثاني)" className="w-full p-3 border-2 rounded mb-4 text-right" value={targetGrade} onChange={(e) => setTargetGrade(e.target.value)} />
+                    <p className="text-right mb-3 font-bold">اختر الطلاب:</p>
+                    <div className="space-y-2 mb-4 max-h-96 overflow-y-auto border rounded p-2">
+                        {students.map(s => (
+                            <div key={s.id} className="flex items-center gap-2 p-3 border rounded hover:bg-blue-50 cursor-pointer" onClick={() => setSelectedIds(prev => prev.includes(s.id)?prev.filter(i=>i!==s.id):[...prev,s.id])}>
+                                <input type="checkbox" checked={selectedIds.includes(s.id)} onChange={()=>{}} className="w-5 h-5" />
+                                <span className="flex-1 text-right"><span className="font-bold">{s.name}</span><span className="text-gray-600 text-sm"> - {s.grade}</span></span>
+                            </div>
+                        ))}
+                    </div>
+                    <div className="flex gap-2">
+                        <button onClick={() => {
+                            if(!targetGrade||selectedIds.length===0) { alert('اختر الطلاب والصف'); return; }
+                            setStudents(students.map(s => selectedIds.includes(s.id)?{...s,grade:targetGrade}:s));
+                            setShows({...shows,transfer:false});
+                            alert(`✓ تم ترحيل ${selectedIds.length} طالب`);
+                        }} className="flex-1 bg-blue-600 text-white p-3 rounded hover:bg-blue-700 font-bold">
+                            ترحيل ({selectedIds.length})
+                        </button>
+                        <button onClick={() => setShows({...shows,transfer:false})} className="flex-1 bg-gray-300 p-3 rounded hover:bg-gray-400">إلغاء</button>
+                    </div>
+                </div>
+            </div>
+        );
+    };
+
+    return (
+        <div className="min-h-screen p-4">
+            <div className="max-w-6xl mx-auto">
+                <div className="bg-white rounded-lg shadow-lg p-6 mb-6">
+                    <h1 className="text-2xl md:text-3xl font-bold text-center mb-2 text-blue-900">
+                        حصر تأخر الطلاب في المدرسة السادسة للبنات الابتدائية
+                    </h1>
+                    <p className="text-center text-gray-600 mb-6">
+                        📅 {new Date().toLocaleDateString('ar-SA',{year:'numeric',month:'long',day:'numeric',weekday:'long'})}
+                    </p>
+                    <div className="grid grid-cols-3 md:grid-cols-5 gap-3 mb-4 no-print">
+                        <button onClick={() => setShows({...shows,guide:true})} className="btn flex flex-col items-center gap-2 bg-cyan-600 text-white p-4 rounded-lg hover:bg-cyan-700">
+                            <span className="text-3xl">📖</span>
+                            <span className="text-xs">دليل</span>
+                        </button>
+                        <button onClick={() => setShows({...shows,dashboard:true})} className="btn flex flex-col items-center gap-2 bg-indigo-600 text-white p-4 rounded-lg hover:bg-indigo-700">
+                            <span className="text-3xl">📊</span>
+                            <span className="text-xs">لوحة التحكم</span>
+                        </button>
+                        <label className="btn flex flex-col items-center gap-2 bg-blue-600 text-white p-4 rounded-lg hover:bg-blue-700 cursor-pointer">
+                            <span className="text-3xl">📤</span>
+                            <span className="text-xs">رفع Excel</span>
+                            <input type="file" accept=".xlsx,.xls" className="hidden" onChange={uploadExcel} />
+                        </label>
+                        <button onClick={exportData} className="btn flex flex-col items-center gap-2 bg-green-600 text-white p-4 rounded-lg hover:bg-green-700">
+                            <span className="text-3xl">💾</span>
+                            <span className="text-xs">تصدير</span>
+                        </button>
+                        <label className="btn flex flex-col items-center gap-2 bg-teal-600 text-white p-4 rounded-lg hover:bg-teal-700 cursor-pointer">
+                            <span className="text-3xl">📥</span>
+                            <span className="text-xs">استيراد</span>
+                            <input type="file" accept=".json" className="hidden" onChange={importData} />
+                        </label>
+                        <button onClick={() => setShows({...shows,add:true})} className="btn flex flex-col items-center gap-2 bg-green-600 text-white p-4 rounded-lg hover:bg-green-700">
+                            <span className="text-3xl">➕</span>
+                            <span className="text-xs">إضافة طالب</span>
+                        </button>
+                        <button onClick={() => setShows({...shows,transfer:true})} className="btn flex flex-col items-center gap-2 bg-purple-600 text-white p-4 rounded-lg hover:bg-purple-700">
+                            <span className="text-3xl">🔄</span>
+                            <span className="text-xs">ترحيل</span>
+                        </button>
+                        <button onClick={() => setShows({...shows,reports:true})} className="btn flex flex-col items-center gap-2 bg-orange-600 text-white p-4 rounded-lg hover:bg-orange-700">
+                            <span className="text-3xl">📊</span>
+                            <span className="text-xs">تقارير</span>
+                        </button>
+                        <button onClick={() => setShows({...shows,settings:true})} className="btn flex flex-col items-center gap-2 bg-gray-600 text-white p-4 rounded-lg hover:bg-gray-700">
+                            <span className="text-3xl">⚙️</span>
+                            <span className="text-xs">إعدادات</span>
+                        </button>
+                        <button onClick={() => setShows({...shows,del:true})} className="btn flex flex-col items-center gap-2 bg-red-600 text-white p-4 rounded-lg hover:bg-red-700">
+                            <span className="text-3xl">🗑️</span>
+                            <span className="text-xs">حذف</span>
+                        </button>
+                    </div>
+                    {lastBackup && <p className="text-center text-xs text-gray-500 mb-4 no-print">✓ آخر حفظ: {lastBackup.toLocaleTimeString('ar-SA')}</p>}
+                    <div className="relative mb-6">
+                        <input type="text" placeholder="🔍 ابحث عن الطالب..." className="w-full p-3 border-2 border-blue-300 rounded-lg text-right text-lg" value={search} onChange={(e) => handleSearch(e.target.value)} />
+                        {showDrop && filtered.length>0 && (
+                            <div className="absolute w-full bg-white border-2 border-blue-300 rounded-lg mt-1 shadow-lg z-10 max-h-60 overflow-y-auto">
+                                {filtered.map(s => (
+                                    <div key={s.id} className="p-3 hover:bg-blue-50 cursor-pointer text-right border-b" onClick={() => {setSelected(s);setSearch(s.name);setShowDrop(false);}}>
+                                        <div className="font-bold">{s.name}</div>
+                                        <div className="text-sm text-gray-600">الصف: {s.grade}</div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                    {selected && (
+                        <div className="bg-gradient-to-r from-blue-50 to-purple-50 p-6 rounded-lg mb-6 border-2 border-blue-200">
+                            <h3 className="text-xl font-bold mb-4 text-right">بيانات الطالب</h3>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                                <div className="text-right"><span className="font-bold">الاسم: </span>{selected.name}</div>
+                                <div className="text-right"><span className="font-bold">الصف: </span>{selected.grade}</div>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                                <div>
+                                    <label className="block text-right mb-2 font-bold">⏰ ساعة الحضور</label>
+                                    <div className="flex gap-2">
+                                        <select className="flex-1 p-3 border-2 rounded text-right" value={minute} onChange={(e) => setMinute(e.target.value)}>
+                                            {[...Array(60)].map((_,i) => <option key={i+1} value={i+1}>{i+1} دقيقة</option>)}
+                                        </select>
+                                        <select className="flex-1 p-3 border-2 rounded text-right" value={hour} onChange={(e) => setHour(e.target.value)}>
+                                            {['6','7','8','9'].map(h => <option key={h} value={h}>{h} صباحاً</option>)}
+                                        </select>
+                                    </div>
+                                </div>
+                                <div>
+                                    <label className="block text-right mb-2 font-bold">📝 سبب التأخير</label>
+                                    <select className="w-full p-3 border-2 rounded text-right" value={reason} onChange={(e) => setReason(e.target.value)}>
+                                        <option value="">اختر السبب</option>
+                                        {reasons.map((r,i) => <option key={i} value={r}>{r}</option>)}
+                                    </select>
+                                </div>
+                            </div>
+                            <button onClick={register} className="w-full bg-green-600 text-white p-4 rounded-lg font-bold text-lg hover:bg-green-700">✓ تسجيل التأخير</button>
+                        </div>
+                    )}
+                </div>
+                {records.length>0 && (
+                    <div className="bg-white rounded-lg shadow-lg p-6">
+                        <div className="flex justify-between items-center mb-4">
+                            <button onClick={() => window.print()} className="no-print bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">🖨️ طباعة</button>
+                            <h2 className="text-2xl font-bold text-right">📋 سجل التأخيرات ({getFilteredRecords().length})</h2>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4 no-print">
+                            <input type="text" placeholder="🔍 بحث..." className="p-3 border rounded text-right" value={searchFilters.name} onChange={(e) => setSearchFilters({...searchFilters,name:e.target.value})} />
+                            <select className="p-3 border rounded text-right" value={searchFilters.grade} onChange={(e) => setSearchFilters({...searchFilters,grade:e.target.value})}>
+                                <option value="all">جميع الصفوف</option>
+                                {['الأول','الثاني','الثالث','الرابع','الخامس','السادس'].map(g => <option key={g} value={g}>{g}</option>)}
+                            </select>
+                            <select className="p-3 border rounded text-right" value={searchFilters.color} onChange={(e) => setSearchFilters({...searchFilters,color:e.target.value})}>
+                                <option value="all">جميع الحالات</option>
+                                <option value="green">🟢 التزام</option>
+                                <option value="pink">🌸 متوسط</option>
+                                <option value="red">🔴 شديد</option>
+                            </select>
+                        </div>
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-right border-collapse">
+                                <thead className="bg-gradient-to-r from-blue-100 to-purple-100">
+                                    <tr>
+                                        <th className="p-3 border">التاريخ</th>
+                                        <th className="p-3 border">الحالة</th>
+                                        <th className="p-3 border">الجوال</th>
+                                        <th className="p-3 border">السبب</th>
+                                        <th className="p-3 border">التأخير</th>
+                                        <th className="p-3 border">الحضور</th>
+                                        <th className="p-3 border">الصف</th>
+                                        <th className="p-3 border">الاسم</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {getFilteredRecords().map(rec => (
+                                        <tr key={rec.id} className="border-b hover:bg-gray-50">
+                                            <td className="p-3 border text-xs">{toHijri(rec.date)}</td>
+                                            <td className="p-3 border"><div className={`w-6 h-6 rounded-full ${rec.color} mx-auto`}></div></td>
+                                            <td className="p-3 border">{rec.parentPhone}</td>
+                                            <td className="p-3 border text-sm">{rec.reason}</td>
+                                            <td className="p-3 border font-bold text-red-600">{rec.tardinessMinutes}</td>
+                                            <td className="p-3 border">{rec.arrivalTime}</td>
+                                            <td className="p-3 border">{rec.grade}</td>
+                                            <td className="p-3 border font-bold">{rec.studentName}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                )}
+                <div className="mt-8 text-center">
+                    <p className="text-3xl font-bold bg-gradient-to-r from-purple-600 to-pink-600 bg-clip-text text-transparent" style={{letterSpacing:'3px'}}>
+                        ✨ تصميم: هياء الجديعي ✨
+                    </p>
+                </div>
+            </div>
+            {shows.dashboard && <DashboardPanel />}
+            {shows.reports && <ReportsPanel />}
+            {shows.transfer && <TransferPanel />}
+            {shows.guide && (
+                <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4 overflow-y-auto">
+                    <div className="bg-white rounded-lg p-6 max-w-4xl w-full max-h-[90vh] overflow-y-auto my-4">
+                        <h2 className="text-3xl font-bold mb-6 text-right text-blue-900">📖 دليل الاستخدام</h2>
+                        <div className="space-y-4 text-right">
+                            <div className="border-r-4 border-blue-500 pr-4">
+                                <h3 className="text-xl font-bold mb-2">1️⃣ البداية</h3>
+                                <p>افتح الملف وابدأ فوراً</p>
+                            </div>
+                            <div className="border-r-4 border-green-500 pr-4">
+                                <h3 className="text-xl font-bold mb-2">2️⃣ إضافة الطلاب</h3>
+                                <p>• رفع Excel أو إضافة يدوية</p>
+                            </div>
+                            <div className="border-r-4 border-purple-500 pr-4">
+                                <h3 className="text-xl font-bold mb-2">3️⃣ التصدير (مهم!)</h3>
+                                <p className="bg-yellow-50 p-2 rounded">⚠️ البيانات في المتصفح!</p>
+                                <p>• صدّر يومياً واحفظ JSON مع HTML</p>
+                            </div>
+                        </div>
+                        <button onClick={() => setShows({...shows,guide:false})} className="w-full bg-blue-600 text-white p-4 rounded mt-6 hover:bg-blue-700 font-bold">فهمت ✓</button>
+                    </div>
+                </div>
+            )}
+            {shows.add && (
+                <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+                    <div className="bg-white rounded-lg p-6 max-w-md w-full">
+                        <h3 className="text-xl font-bold mb-4 text-right">إضافة طالب</h3>
+                        <form onSubmit={(e) => {
+                            e.preventDefault();
+                            const fd = new FormData(e.target);
+                            const name = fd.get('name');
+                            const grade = fd.get('grade');
+                            const phone = fd.get('phone');
+                            if(!name||!grade||!phone) { alert('املأ الكل'); return; }
+                            if(students.some(s => s.name===name)) { alert('موجود'); return; }
+                            setStudents([...students,{id:Date.now(),name,grade,parentPhone:phone}]);
+                            setShows({...shows,add:false});
+                            alert('✓ تمت');
+                        }}>
+                            <input name="name" type="text" placeholder="الاسم" className="w-full p-3 border rounded mb-3 text-right" required />
+                            <input name="grade" type="text" placeholder="الصف" className="w-full p-3 border rounded mb-3 text-right" required />
+                            <input name="phone" type="text" placeholder="جوال ولي الأمر" className="w-full p-3 border rounded mb-4 text-right" required />
+                            <div className="flex gap-2">
+                                <button type="submit" className="flex-1 bg-blue-600 text-white p-3 rounded hover:bg-blue-700">إضافة</button>
+                                <button type="button" onClick={() => setShows({...shows,add:false})} className="flex-1 bg-gray-300 p-3 rounded hover:bg-gray-400">إلغاء</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+            {shows.settings && (
+                <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4 overflow-y-auto">
+                    <div className="bg-white rounded-lg p-6 max-w-2xl w-full max-h-[90vh] overflow-y-auto my-4">
+                        <h3 className="text-xl font-bold mb-4 text-right">⚙️ الإعدادات</h3>
+                        <label className="block text-right mb-2 font-bold">ساعة الحضور</label>
+                        <input type="time" className="w-full p-3 border rounded mb-4 text-right" value={officialTime} onChange={(e) => setOfficialTime(e.target.value)} />
+                        <label className="block text-right mb-2 font-bold">حد الوردي (دقائق)</label>
+                        <input type="number" className="w-full p-3 border rounded mb-4 text-right" value={pinkLimit} onChange={(e) => setPinkLimit(parseInt(e.target.value)||14)} min="1" />
+                        <label className="block text-right mb-2 font-bold">حد الأحمر (دقائق)</label>
+                        <input type="number" className="w-full p-3 border rounded mb-4 text-right" value={redLimit} onChange={(e) => setRedLimit(parseInt(e.target.value)||24)} min="1" />
+                        <label className="block text-right mb-2 font-bold">الإيميل</label>
+                        <input type="email" className="w-full p-3 border rounded mb-4 text-right" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="example@school.edu.sa" />
+                        
+                        <div className="border-t pt-4 mb-4">
+                            <label className="block text-right mb-2 font-bold">🔍 البحث عن طالب لتعديل بياناته</label>
+                            <input 
+                                type="text" 
+                                placeholder="ابحث بالاسم أو اسم الأب أو العائلة..." 
+                                className="w-full p-3 border rounded mb-3 text-right" 
+                                onChange={(e) => {
+                                    const q = e.target.value;
+                                    if(q.trim()) {
+                                        const f = students.filter(s => s.name.toLowerCase().includes(q.toLowerCase()));
+                                        setFiltered(f);
+                                    } else setFiltered([]);
+                                }}
+                            />
+                            {filtered.length > 0 && (
+                                <div className="max-h-64 overflow-y-auto border rounded p-2 mb-4">
+                                    {filtered.map(s => (
+                                        <div 
+                                            key={s.id} 
+                                            className="p-3 border-b hover:bg-blue-50 cursor-pointer flex justify-between items-center"
+                                            onClick={() => {setEditing(s);setShows({...shows,edit:true});setFiltered([]);}}
+                                        >
+                                            <button className="bg-blue-500 text-white px-3 py-1 rounded text-sm">✏️ تعديل</button>
+                                            <div className="text-right">
+                                                <div className="font-bold">{s.name}</div>
+                                                <div className="text-sm text-gray-600">{s.grade} - {s.parentPhone}</div>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                        
+                        <button onClick={() => {setShows({...shows,settings:false});alert('✓ حفظ');}} className="w-full bg-blue-600 text-white p-3 rounded hover:bg-blue-700">حفظ</button>
+                    </div>
+                </div>
+            )}
+            {shows.edit && editing && (
+                <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+                    <div className="bg-white rounded-lg p-6 max-w-md w-full">
+                        <h3 className="text-xl font-bold mb-4 text-right">✏️ تعديل بيانات الطالب</h3>
+                        <form onSubmit={(e) => {
+                            e.preventDefault();
+                            const fd = new FormData(e.target);
+                            const name = fd.get('name');
+                            const grade = fd.get('grade');
+                            const phone = fd.get('phone');
+                            if(!name||!grade||!phone) { alert('املأ الكل'); return; }
+                            setStudents(students.map(s => s.id===editing.id?{...s,name,grade,parentPhone:phone}:s));
+                            setShows({...shows,edit:false});
+                            setEditing(null);
+                            alert('✓ تم التحديث');
+                        }}>
+                            <input name="name" type="text" placeholder="الاسم" className="w-full p-3 border rounded mb-3 text-right" defaultValue={editing.name} required />
+                            <input name="grade" type="text" placeholder="الصف" className="w-full p-3 border rounded mb-3 text-right" defaultValue={editing.grade} required />
+                            <input name="phone" type="text" placeholder="جوال ولي الأمر" className="w-full p-3 border rounded mb-4 text-right" defaultValue={editing.parentPhone} required />
+                            <div className="flex gap-2">
+                                <button type="submit" className="flex-1 bg-blue-600 text-white p-3 rounded hover:bg-blue-700">حفظ</button>
+                                <button type="button" onClick={() => {setShows({...shows,edit:false});setEditing(null);}} className="flex-1 bg-gray-300 p-3 rounded hover:bg-gray-400">إلغاء</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+            {shows.del && (
+                <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+                    <div className="bg-white rounded-lg p-6 max-w-md w-full border-4 border-red-500">
+                        <h3 className="text-2xl font-bold mb-4 text-right text-red-600">⚠️ تحذير</h3>
+                        <p className="text-right mb-4">حذف جميع البيانات؟</p>
+                        <p className="text-right mb-6 text-sm">الطلاب: {students.length} | السجلات: {records.length}</p>
+                        <div className="flex gap-2">
+                            <button onClick={() => {setStudents([]);setRecords([]);localStorage.clear();setShows({...shows,del:false});alert('✓ تم');}} className="flex-1 bg-red-600 text-white p-3 rounded hover:bg-red-700">نعم</button>
+                            <button onClick={() => setShows({...shows,del:false})} className="flex-1 bg-gray-300 p-3 rounded hover:bg-gray-400">إلغاء</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<App />);
+    </script>
+</body>
+</html>
